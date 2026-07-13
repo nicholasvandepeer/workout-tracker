@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>UPONE Workout Tracker</title>
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="UPONE" />
+<meta name="theme-color" content="#0c0a09" />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230c0a09'/%3E%3Cg stroke='%23f97316' stroke-width='7' stroke-linecap='round'%3E%3Crect x='10' y='40' width='14' height='20' rx='4' fill='%23f97316' stroke='none'/%3E%3Crect x='76' y='40' width='14' height='20' rx='4' fill='%23f97316' stroke='none'/%3E%3Cline x1='24' y1='50' x2='76' y2='50'/%3E%3C/g%3E%3C/svg%3E" />
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background:#0c0a09; }
+  .no-scrollbar::-webkit-scrollbar { display:none; }
+  .no-scrollbar { -ms-overflow-style:none; scrollbar-width:none; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useCallback, useRef } = React;
+
+// ---------- Local storage shim (mirrors the get/set/delete shape used in Claude artifacts) ----------
+const storage = {
+  async get(key) {
+    const v = localStorage.getItem(key);
+    return v === null ? null : { key, value: v };
+  },
+  async set(key, value) {
+    localStorage.setItem(key, value);
+    return { key, value };
+  },
+  async delete(key) {
+    localStorage.removeItem(key);
+    return { key, deleted: true };
+  },
+};
+
+// ---------- Minimal inline icon set (no external icon package needed) ----------
+const Icon = ({ children, size = 16, className = "", strokeWidth = 2 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    {children}
+  </svg>
+);
+const CheckIcon = (p) => <Icon {...p}><polyline points="20 6 9 17 4 12" /></Icon>;
+const PlusIcon = (p) => <Icon {...p}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></Icon>;
+const MinusIcon = (p) => <Icon {...p}><line x1="5" y1="12" x2="19" y2="12" /></Icon>;
+const ChevronDownIcon = (p) => <Icon {...p}><polyline points="6 9 12 15 18 9" /></Icon>;
+const RotateCcwIcon = (p) => <Icon {...p}><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></Icon>;
+const PlayIcon = (p) => <Icon {...p}><polygon points="6 3 20 12 6 21 6 3" /></Icon>;
+const PauseIcon = (p) => <Icon {...p}><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></Icon>;
+const SkipForwardIcon = (p) => <Icon {...p}><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" y1="5" x2="19" y2="19" /></Icon>;
+const MoonIcon = (p) => <Icon {...p}><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></Icon>;
+const DumbbellIcon = (p) => (
+  <Icon {...p}>
+    <rect x="2" y="9" width="3" height="6" rx="1" fill="currentColor" stroke="none" />
+    <rect x="19" y="9" width="3" height="6" rx="1" fill="currentColor" stroke="none" />
+    <rect x="5.5" y="7" width="2" height="10" rx="1" fill="currentColor" stroke="none" />
+    <rect x="16.5" y="7" width="2" height="10" rx="1" fill="currentColor" stroke="none" />
+    <line x1="7.5" y1="12" x2="16.5" y2="12" />
+  </Icon>
+);
+const TrophyIcon = (p) => (
+  <Icon {...p}>
+    <path d="M8 21h8" /><path d="M12 17v4" /><path d="M7 4h10v5a5 5 0 0 1-10 0V4z" />
+    <path d="M7 5H4a2 2 0 0 0 2 4" /><path d="M17 5h3a2 2 0 0 1-2 4" />
+  </Icon>
+);
+const TrendingUpIcon = (p) => <Icon {...p}><polyline points="23 6 13.5 15.5 8.5 10.5 1 18" /><polyline points="17 6 23 6 23 12" /></Icon>;
+const TrendingDownIcon = (p) => <Icon {...p}><polyline points="23 18 13.5 8.5 8.5 13.5 1 6" /><polyline points="17 18 23 18 23 12" /></Icon>;
+const FlatIcon = (p) => <Icon {...p}><line x1="5" y1="12" x2="19" y2="12" /></Icon>;
+const ChartIcon = (p) => <Icon {...p}><path d="M3 3v18h18" /><path d="M18.5 8 13 13.5 9.5 10 5 14.5" /></Icon>;
+
+// ---------- Plan data (UPONE Coaching, pages 5–9) ----------
+const DAYS = [
+  { id: 1, label: "D1", title: "Push", subtitle: "Chest / Shoulders / Triceps", rest: false, exercises: [
+    { id: "d1a", name: "Incline DB Press", sets: "3-4", setCount: 4, reps: "8–10", tempo: "3:1:2:1", notes: "Lower slowly to upper chest, elbows slightly tucked, smooth press." },
+    { id: "d1b", name: "Chest Press Machine", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Shoulders back, grip slightly wide, squeeze chest at the top." },
+    { id: "d1c", name: "Machine Shoulder Press", sets: "3", setCount: 3, reps: "8–10", tempo: "3:1:2:1", notes: "Lower to chin height, keep core braced, press with control." },
+    { id: "d1d", name: "DB Lateral Raises", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Lead with elbows, lift to shoulder height, don't swing." },
+    { id: "d1e", name: "Cable Triceps Pushdown", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Keep elbows locked in, extend fully, pause at bottom." },
+    { id: "d1f", name: "Overhead Rope Extension", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Stretch behind head, extend straight up, keep back still." },
+  ]},
+  { id: 2, label: "D2", title: "Pull", subtitle: "Back / Rear Delts / Biceps", rest: false, exercises: [
+    { id: "d2a", name: "Lat Pulldown", sets: "3-4", setCount: 4, reps: "8–10", tempo: "3:1:2:1", notes: "Pull elbows down to ribs, chest tall, avoid using momentum." },
+    { id: "d2b", name: "Chest-Supported Row", sets: "3", setCount: 3, reps: "8–10", tempo: "3:1:2:1", notes: "Pull to lower chest, squeeze shoulder blades, stay supported." },
+    { id: "d2c", name: "Seated Row", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Sit tall, pull the handle to belly button, control the return." },
+    { id: "d2d", name: "Rear Delt Fly", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Move arms wide, feel rear delts, avoid shrugging shoulders." },
+    { id: "d2e", name: "Dumbbell Curls", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Keep elbows by your sides, curl slowly, palms up, full squeeze." },
+    { id: "d2f", name: "Incline DB Curls", sets: "2-3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Let arms stretch fully at bottom, curl slowly, no swinging." },
+  ]},
+  { id: 3, label: "D3", title: "Legs", subtitle: "Quads / Hamstrings / Calves", rest: false, exercises: [
+    { id: "d3a", name: "Back Squat or Hack Squat", sets: "3-4", setCount: 4, reps: "6–8", tempo: "3:1:2:1", notes: "Brace core, squat under control, push through the whole foot." },
+    { id: "d3b", name: "Leg Press", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Feet mid-platform, knees to 90°, no locking out." },
+    { id: "d3c", name: "Leg Extension", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Lift with quads, pause at top, lower slowly." },
+    { id: "d3d", name: "Hamstring Curl", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Keep hips down, curl smoothly, squeeze at bottom." },
+    { id: "d3e", name: "Calf Raise", sets: "3-4", setCount: 4, reps: "12–15", tempo: "3:1:2:1", notes: "Full stretch, push through big toe, slow descent." },
+  ]},
+  { id: 4, label: "D4", title: "Rest", subtitle: "Recovery", rest: true, exercises: [] },
+  { id: 5, label: "D5", title: "Chest / Back / Arms", subtitle: "Upper Body", rest: false, exercises: [
+    { id: "d5a", name: "Flat DB Press", sets: "3-4", setCount: 4, reps: "6–8", tempo: "3:1:2:1", notes: "Lower smoothly; elbows tucked; press evenly." },
+    { id: "d5b", name: "Cable Chest Fly", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Slight elbow bend, hands meet at chest height." },
+    { id: "d5c", name: "Lat Pulldown (Neutral Grip)", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Pull elbows down and forward; chest stays up." },
+    { id: "d5d", name: "Seated Row", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Pull to stomach, squeeze mid-back, slow return." },
+    { id: "d5e", name: "Cable Bicep Curls", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Keep elbows still, curl smoothly, full squeeze." },
+    { id: "d5f", name: "Tricep Dips / Dip Machine", sets: "3", setCount: 3, reps: "8–10", tempo: "3:1:2:1", notes: "Lower to 90°, push up under control." },
+  ]},
+  { id: 6, label: "D6", title: "Shoulders + Legs", subtitle: "Delts / Quads / Hamstrings", rest: false, exercises: [
+    { id: "d6a", name: "DB Shoulder Press", sets: "3-4", setCount: 4, reps: "6–8", tempo: "3:1:2:1", notes: "Lower to chin height, don't lock elbows, stay braced." },
+    { id: "d6b", name: "Lateral Raises", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Lift to shoulder height, soft elbows, slow lower." },
+    { id: "d6c", name: "Front Squat / Hack Squat", sets: "3", setCount: 3, reps: "6–8", tempo: "3:1:2:1", notes: "Keep torso upright, and drive knees forward comfortably." },
+    { id: "d6d", name: "Hamstring Curl", sets: "3", setCount: 3, reps: "10–12", tempo: "3:1:2:1", notes: "Curl smoothly, squeeze hard, control stretch." },
+    { id: "d6e", name: "Leg Extension", sets: "3", setCount: 3, reps: "12–15", tempo: "3:1:2:1", notes: "Lock quads at top, pause, lower slowly." },
+  ]},
+  { id: 7, label: "D7", title: "Rest", subtitle: "Steps, hydration, protein, recovery", rest: true, exercises: [] },
+];
+
+const TEMPO_LABELS = ["ECCENTRIC", "PAUSE", "CONCENTRIC", "PAUSE"];
+const REST_SECONDS_DEFAULT = 90;
+
+const ALL_EXERCISES = (() => {
+  const seen = new Map();
+  DAYS.forEach((d) => {
+    if (d.rest) return;
+    d.exercises.forEach((ex) => {
+      if (!seen.has(ex.name)) seen.set(ex.name, { name: ex.name, days: [d.label] });
+      else seen.get(ex.name).days.push(d.label);
+    });
+  });
+  return Array.from(seen.values());
+})();
+
+function slug(name) { return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""); }
+function historyKey(name) { return `history:${slug(name)}`; }
+function parseTempo(tempo) { return tempo.split(":").map((n) => parseInt(n, 10)); }
+function emptySet() { return { weight: "", reps: "", done: false }; }
+function todayStr() { return new Date().toLocaleDateString("en-CA"); }
+function formatDate(d) { return new Date(`${d}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
+
+async function updateExerciseHistory(exerciseName, setsData) {
+  const key = historyKey(exerciseName);
+  let history = [];
+  try {
+    const res = await storage.get(key);
+    history = res && res.value ? JSON.parse(res.value) : [];
+  } catch { history = []; }
+  const today = todayStr();
+  const completed = setsData.filter((s) => s.done && s.weight !== "" && !isNaN(parseFloat(s.weight)));
+  const idx = history.findIndex((h) => h.date === today);
+  if (completed.length === 0) {
+    if (idx !== -1) history.splice(idx, 1);
+  } else {
+    const best = completed.reduce((a, b) => (parseFloat(b.weight) > parseFloat(a.weight) ? b : a));
+    const entry = { date: today, weight: parseFloat(best.weight), reps: best.reps || "" };
+    if (idx !== -1) history[idx] = entry; else history.push(entry);
+  }
+  history.sort((a, b) => a.date.localeCompare(b.date));
+  try { await storage.set(key, JSON.stringify(history)); } catch {}
+  return history;
+}
+
+function TempoBar({ tempo }) {
+  const nums = parseTempo(tempo);
+  const total = nums.reduce((a, b) => a + b, 0);
+  return (
+    <div className="w-full">
+      <div className="flex w-full h-2.5 rounded-full overflow-hidden bg-stone-800">
+        {nums.map((n, i) => <div key={i} style={{ width: `${(n / total) * 100}%` }} className={i % 2 === 0 ? "bg-orange-500" : "bg-stone-600"} />)}
+      </div>
+      <div className="flex justify-between mt-1">
+        {nums.map((n, i) => (
+          <div key={i} className="flex flex-col items-center" style={{ width: `${(n / total) * 100}%` }}>
+            <span className="text-[9px] font-bold tracking-wider text-stone-500">{TEMPO_LABELS[i][0]}</span>
+            <span className="text-[10px] font-mono text-stone-400">{n}s</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RingProgress({ pct, size = 44 }) {
+  const stroke = 4, r = (size - stroke) / 2, c = 2 * Math.PI * r;
+  return (
+    <svg width={size} height={size} className="-rotate-90 shrink-0">
+      <circle cx={size / 2} cy={size / 2} r={r} stroke="currentColor" className="text-stone-800" strokeWidth={stroke} fill="none" />
+      <circle cx={size / 2} cy={size / 2} r={r} stroke="currentColor" className="text-orange-500 transition-all duration-500"
+        strokeWidth={stroke} fill="none" strokeDasharray={c} strokeDashoffset={c - pct * c} strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ExerciseCard({ exercise, index, letter, data, onChange, onLogDone }) {
+  const [open, setOpen] = useState(index === 0);
+  const doneCount = data.filter((s) => s.done).length;
+  const pct = data.length ? doneCount / data.length : 0;
+  const updateSet = (i, field, value) => onChange(data.map((s, idx) => (idx === i ? { ...s, [field]: value } : s)));
+  const toggleDone = (i) => {
+    const wasDone = data[i].done;
+    onChange(data.map((s, idx) => (idx === i ? { ...s, done: !s.done } : s)));
+    if (!wasDone) onLogDone();
+  };
+  const addSet = () => onChange([...data, emptySet()]);
+  const removeSet = () => data.length > 1 && onChange(data.slice(0, -1));
+
+  return (
+    <div className="bg-stone-900 rounded-2xl border border-stone-800 overflow-hidden">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-3 p-4 text-left active:bg-stone-850">
+        <span className="font-mono text-orange-500 text-sm font-bold w-4 shrink-0">{letter}</span>
+        <div className="flex-1 min-w-0">
+          <h3 className="font-extrabold text-stone-100 tracking-tight truncate">{exercise.name}</h3>
+          <p className="text-xs text-stone-500 font-mono mt-0.5">{exercise.sets} sets · {exercise.reps} reps · {exercise.tempo}</p>
+        </div>
+        <div className="relative shrink-0 flex items-center justify-center">
+          <RingProgress pct={pct} />
+          {doneCount === data.length && data.length > 0 ? <CheckIcon size={16} className="absolute text-orange-500" strokeWidth={3} />
+            : <span className="absolute text-[10px] font-mono text-stone-400">{doneCount}/{data.length}</span>}
+        </div>
+        <ChevronDownIcon size={18} className={`text-stone-600 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="px-4 pb-4 space-y-3">
+          <p className="text-sm text-stone-400 leading-relaxed border-l-2 border-orange-500/40 pl-3">{exercise.notes}</p>
+          <TempoBar tempo={exercise.tempo} />
+          <div className="space-y-2 pt-1">
+            <div className="grid grid-cols-[1.5rem_1fr_1fr_2.25rem] gap-2 px-1 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
+              <span>Set</span><span>Weight</span><span>Reps</span><span className="text-right">Done</span>
+            </div>
+            {data.map((s, i) => (
+              <div key={i} className="grid grid-cols-[1.5rem_1fr_1fr_2.25rem] gap-2 items-center">
+                <span className="font-mono text-stone-500 text-sm">{i + 1}</span>
+                <input inputMode="decimal" placeholder="kg" value={s.weight} onChange={(e) => updateSet(i, "weight", e.target.value)}
+                  className="bg-stone-950 border border-stone-800 rounded-lg px-2.5 py-2 text-sm font-mono text-stone-100 placeholder-stone-700 focus:outline-none focus:border-orange-500 w-full" />
+                <input inputMode="numeric" placeholder={exercise.reps} value={s.reps} onChange={(e) => updateSet(i, "reps", e.target.value)}
+                  className="bg-stone-950 border border-stone-800 rounded-lg px-2.5 py-2 text-sm font-mono text-stone-100 placeholder-stone-700 focus:outline-none focus:border-orange-500 w-full" />
+                <button onClick={() => toggleDone(i)}
+                  className={`h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${s.done ? "bg-orange-500 text-stone-950" : "bg-stone-950 border border-stone-800 text-stone-700"}`}>
+                  <CheckIcon size={16} strokeWidth={3} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button onClick={addSet} className="flex-1 flex items-center justify-center gap-1 text-xs font-bold text-stone-400 border border-stone-800 rounded-lg py-2 active:bg-stone-800"><PlusIcon size={13} /> Add set</button>
+            <button onClick={removeSet} className="flex-1 flex items-center justify-center gap-1 text-xs font-bold text-stone-400 border border-stone-800 rounded-lg py-2 active:bg-stone-800"><MinusIcon size={13} /> Remove set</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RestTimer({ seconds, running, onToggle, onSkip, onAdjust }) {
+  const mm = Math.floor(Math.max(seconds, 0) / 60), ss = Math.max(seconds, 0) % 60;
+  return (
+    <div className="fixed bottom-16 left-0 right-0 px-4">
+      <div className="max-w-md mx-auto bg-stone-900 border border-stone-800 rounded-2xl shadow-2xl shadow-black/50 px-4 py-3 flex items-center gap-3">
+        <button onClick={() => onAdjust(-15)} className="text-stone-500 text-xs font-bold font-mono w-8">-15</button>
+        <div className="flex-1 text-center">
+          <span className="font-mono text-2xl font-bold text-stone-100 tabular-nums">{mm}:{ss.toString().padStart(2, "0")}</span>
+          <p className="text-[9px] tracking-widest text-stone-600 font-bold uppercase">Rest</p>
+        </div>
+        <button onClick={() => onAdjust(15)} className="text-stone-500 text-xs font-bold font-mono w-8">+15</button>
+        <button onClick={onToggle} className="h-9 w-9 rounded-full bg-orange-500 text-stone-950 flex items-center justify-center shrink-0">
+          {running ? <PauseIcon size={16} strokeWidth={3} /> : <PlayIcon size={16} strokeWidth={3} />}
+        </button>
+        <button onClick={onSkip} className="h-9 w-9 rounded-full border border-stone-700 text-stone-400 flex items-center justify-center shrink-0"><SkipForwardIcon size={14} /></button>
+      </div>
+    </div>
+  );
+}
+
+function MiniLineChart({ data }) {
+  const w = 300, h = 110, pad = 26;
+  const weights = data.map((d) => d.weight);
+  const yMin = Math.max(0, Math.min(...weights) - 2.5);
+  const yMax = Math.max(...weights) + 2.5;
+  const xStep = data.length > 1 ? (w - pad * 2) / (data.length - 1) : 0;
+  const points = data.map((d, i) => ({
+    x: pad + i * xStep,
+    y: h - pad - ((d.weight - yMin) / (yMax - yMin || 1)) * (h - pad * 2),
+    ...d,
+  }));
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-28">
+      <polyline points={points.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="#f97316" strokeWidth="2" />
+      {points.map((p, i) => (
+        <g key={i}>
+          <circle cx={p.x} cy={p.y} r="3.5" fill="#f97316" />
+          <title>{`${formatDate(p.date)}: ${p.weight}kg × ${p.reps || "?"}`}</title>
+        </g>
+      ))}
+      <text x={pad} y={h - 6} fontSize="9" fill="#78716c" fontFamily="monospace">{formatDate(points[0].date)}</text>
+      <text x={w - pad} y={h - 6} fontSize="9" fill="#78716c" fontFamily="monospace" textAnchor="end">{formatDate(points[points.length - 1].date)}</text>
+    </svg>
+  );
+}
+
+function ProgressCard({ exercise, history, loading }) {
+  const [open, setOpen] = useState(false);
+  const hasData = history && history.length > 0;
+  const pr = hasData ? history.reduce((a, b) => (b.weight > a.weight ? b : a)) : null;
+  const last = hasData ? history[history.length - 1] : null;
+  const prev = hasData && history.length > 1 ? history[history.length - 2] : null;
+  let TrendIcon = FlatIcon, trendColor = "text-stone-600";
+  if (prev && last) {
+    if (last.weight > prev.weight) { TrendIcon = TrendingUpIcon; trendColor = "text-emerald-500"; }
+    else if (last.weight < prev.weight) { TrendIcon = TrendingDownIcon; trendColor = "text-orange-500"; }
+  }
+  const chartData = hasData ? history.map((h) => ({ date: h.date, weight: h.weight, reps: h.reps })) : [];
+
+  return (
+    <div className="bg-stone-900 rounded-2xl border border-stone-800 overflow-hidden">
+      <button onClick={() => hasData && setOpen(!open)} className="w-full flex items-center gap-3 p-4 text-left active:bg-stone-850">
+        <div className="flex-1 min-w-0">
+          <h3 className="font-extrabold text-stone-100 tracking-tight truncate">{exercise.name}</h3>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            {exercise.days.map((d) => <span key={d} className="text-[9px] font-mono font-bold text-stone-600 border border-stone-800 rounded px-1 py-0.5">{d}</span>)}
+          </div>
+        </div>
+        {loading ? <span className="text-[10px] font-mono text-stone-700">…</span>
+          : hasData ? (
+            <>
+              <TrendIcon size={15} className={`${trendColor} shrink-0`} />
+              <div className="text-right shrink-0">
+                <div className="flex items-center gap-1 justify-end">
+                  <TrophyIcon size={12} className="text-orange-500" />
+                  <span className="font-mono font-bold text-stone-100">{pr.weight}kg</span>
+                </div>
+                <p className="text-[10px] font-mono text-stone-600">× {pr.reps || "?"}</p>
+              </div>
+              <ChevronDownIcon size={18} className={`text-stone-600 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+            </>
+          ) : <span className="text-[10px] font-mono text-stone-700 shrink-0">No data yet</span>}
+      </button>
+
+      {open && hasData && (
+        <div className="px-4 pb-4 space-y-3">
+          <MiniLineChart data={chartData} />
+          <div className="space-y-1 pt-1">
+            <div className="grid grid-cols-3 gap-2 px-1 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
+              <span>Date</span><span>Weight</span><span>Reps</span>
+            </div>
+            {history.slice().reverse().map((h) => (
+              <div key={h.date} className={`grid grid-cols-3 gap-2 px-1 py-1.5 rounded-lg text-sm font-mono ${h.date === pr.date && h.weight === pr.weight ? "bg-orange-500/10" : ""}`}>
+                <span className="text-stone-400">{formatDate(h.date)}</span>
+                <span className="text-stone-100 font-bold">{h.weight}kg</span>
+                <span className="text-stone-500">{h.reps || "—"}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProgressView() {
+  const [histories, setHistories] = useState({});
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      setLoading(true);
+      const results = {};
+      for (const ex of ALL_EXERCISES) {
+        try {
+          const res = await storage.get(historyKey(ex.name));
+          results[ex.name] = res && res.value ? JSON.parse(res.value) : [];
+        } catch { results[ex.name] = []; }
+      }
+      if (!cancelled) { setHistories(results); setLoading(false); }
+    }
+    load();
+    return () => { cancelled = true; };
+  }, []);
+  const trackedCount = Object.values(histories).filter((h) => h.length > 0).length;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-xs font-mono text-stone-500 px-1">
+        <ChartIcon size={13} className="text-orange-500" />
+        <span>{loading ? "Loading history…" : `Tracking ${trackedCount} of ${ALL_EXERCISES.length} exercises`}</span>
+      </div>
+      {ALL_EXERCISES.map((ex) => <ProgressCard key={ex.name} exercise={ex} history={histories[ex.name]} loading={loading} />)}
+    </div>
+  );
+}
+
+function WorkoutApp() {
+  const [tab, setTab] = useState("workout");
+  const [dayId, setDayId] = useState(1);
+  const [sets, setSets] = useState({});
+  const [loaded, setLoaded] = useState(false);
+  const [timer, setTimer] = useState({ visible: false, seconds: REST_SECONDS_DEFAULT, running: false });
+  const intervalRef = useRef(null);
+  const day = DAYS.find((d) => d.id === dayId);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoaded(false);
+    async function load() {
+      if (day.rest) { setSets({}); setLoaded(true); return; }
+      const results = {};
+      for (const ex of day.exercises) {
+        try {
+          const res = await storage.get(`sets:${day.id}:${ex.id}`);
+          results[ex.id] = res && res.value ? JSON.parse(res.value) : Array.from({ length: ex.setCount }, emptySet);
+        } catch { results[ex.id] = Array.from({ length: ex.setCount }, emptySet); }
+      }
+      if (!cancelled) { setSets(results); setLoaded(true); }
+    }
+    load();
+    return () => { cancelled = true; };
+  }, [dayId]);
+
+  const persist = useCallback(async (exercise, data) => {
+    setSets((prev) => ({ ...prev, [exercise.id]: data }));
+    try { await storage.set(`sets:${day.id}:${exercise.id}`, JSON.stringify(data)); } catch {}
+    updateExerciseHistory(exercise.name, data);
+  }, [day.id]);
+
+  const resetDay = async () => {
+    if (!window.confirm(`Reset all logged sets for ${day.title}?`)) return;
+    const cleared = {};
+    for (const ex of day.exercises) {
+      cleared[ex.id] = Array.from({ length: ex.setCount }, emptySet);
+      try { await storage.delete(`sets:${day.id}:${ex.id}`); } catch {}
+    }
+    setSets(cleared);
+  };
+
+  useEffect(() => {
+    if (timer.running) {
+      intervalRef.current = setInterval(() => {
+        setTimer((t) => {
+          if (t.seconds <= 1) { clearInterval(intervalRef.current); return { ...t, seconds: 0, running: false }; }
+          return { ...t, seconds: t.seconds - 1 };
+        });
+      }, 1000);
+    }
+    return () => clearInterval(intervalRef.current);
+  }, [timer.running]);
+
+  const startRestTimer = () => setTimer({ visible: true, seconds: REST_SECONDS_DEFAULT, running: true });
+  const toggleTimer = () => setTimer((t) => ({ ...t, running: !t.running }));
+  const skipTimer = () => setTimer((t) => ({ ...t, running: false, visible: false }));
+  const adjustTimer = (delta) => setTimer((t) => ({ ...t, seconds: Math.max(0, t.seconds + delta) }));
+
+  const totalSets = day.exercises.reduce((a, ex) => a + (sets[ex.id]?.length || ex.setCount), 0);
+  const doneSets = day.exercises.reduce((a, ex) => a + (sets[ex.id]?.filter((s) => s.done).length || 0), 0);
+
+  return (
+    <div className="min-h-screen bg-stone-950 text-stone-100 font-sans pb-24">
+      <header className="sticky top-0 z-10 bg-stone-950/95 backdrop-blur border-b border-stone-900 px-4 pt-5 pb-3">
+        <p className="text-[10px] font-bold tracking-[0.2em] text-orange-500 uppercase">UPONE Coaching · Kian Deehan</p>
+        <div className="flex gap-1 mt-3 bg-stone-900 rounded-xl p-1">
+          <button onClick={() => setTab("workout")} className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold tracking-wide transition-colors ${tab === "workout" ? "bg-orange-500 text-stone-950" : "text-stone-500"}`}><DumbbellIcon size={13} /> WORKOUT</button>
+          <button onClick={() => setTab("progress")} className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold tracking-wide transition-colors ${tab === "progress" ? "bg-orange-500 text-stone-950" : "text-stone-500"}`}><TrendingUpIcon size={13} /> PROGRESS</button>
+        </div>
+
+        {tab === "workout" ? (
+          <>
+            <div className="flex items-center justify-between mt-3">
+              <div>
+                <h1 className="text-2xl font-black tracking-tight leading-none">{day.title}</h1>
+                <p className="text-sm text-stone-500 mt-1">{day.subtitle}</p>
+              </div>
+              {!day.rest && <button onClick={resetDay} className="text-stone-600 p-2 -mr-2"><RotateCcwIcon size={18} /></button>}
+            </div>
+            {!day.rest && (
+              <div className="mt-3 flex items-center gap-2">
+                <div className="flex-1 h-1.5 bg-stone-900 rounded-full overflow-hidden">
+                  <div className="h-full bg-orange-500 transition-all duration-500" style={{ width: totalSets ? `${(doneSets / totalSets) * 100}%` : "0%" }} />
+                </div>
+                <span className="text-[10px] font-mono text-stone-500 shrink-0">{doneSets}/{totalSets} sets</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="mt-3">
+            <h1 className="text-2xl font-black tracking-tight leading-none">Progress</h1>
+            <p className="text-sm text-stone-500 mt-1">Max weight per exercise, for progressive overload</p>
+          </div>
+        )}
+      </header>
+
+      <main className="px-4 pt-4 space-y-3">
+        {tab === "progress" ? <ProgressView />
+          : day.rest ? (
+            <div className="flex flex-col items-center justify-center text-center py-20 gap-3">
+              <MoonIcon size={32} className="text-orange-500/70" />
+              <h2 className="text-xl font-black tracking-tight">Rest day</h2>
+              <p className="text-sm text-stone-500 max-w-xs">{day.subtitle}. Let the work you've put in do its job.</p>
+            </div>
+          ) : !loaded ? <div className="py-20 text-center text-stone-600 text-sm font-mono">Loading…</div>
+          : day.exercises.map((ex, i) => (
+              <ExerciseCard key={ex.id} exercise={ex} index={i} letter={String.fromCharCode(97 + i)}
+                data={sets[ex.id] || Array.from({ length: ex.setCount }, emptySet)}
+                onChange={(next) => persist(ex, next)} onLogDone={startRestTimer} />
+            ))}
+      </main>
+
+      {tab === "workout" && timer.visible && <RestTimer seconds={timer.seconds} running={timer.running} onToggle={toggleTimer} onSkip={skipTimer} onAdjust={adjustTimer} />}
+
+      {tab === "workout" && (
+        <nav className="fixed bottom-0 left-0 right-0 bg-stone-950/95 backdrop-blur border-t border-stone-900 px-2 py-2">
+          <div className="max-w-md mx-auto flex gap-1.5 overflow-x-auto no-scrollbar">
+            {DAYS.map((d) => (
+              <button key={d.id} onClick={() => setDayId(d.id)}
+                className={`flex-1 min-w-[2.75rem] flex flex-col items-center justify-center rounded-xl py-1.5 transition-colors ${d.id === dayId ? "bg-orange-500 text-stone-950" : "text-stone-500"}`}>
+                {d.rest ? <MoonIcon size={13} /> : <DumbbellIcon size={13} />}
+                <span className="text-[10px] font-bold font-mono mt-0.5">{d.label}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<WorkoutApp />);
+</script>
+</body>
+</html>
